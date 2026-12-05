@@ -217,9 +217,7 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             _LOGGER.debug("Error decoding data_hr: %s", hr_err)
 
                 # Sleep analysis: inspect most recent recorded sleep session (today or yesterday)
-                for item in reversed(band_items):
-                    if result.get("sleep_score") is not None:
-                        break
+                for item in sorted(band_items, key=lambda item: item.get("date_time") or "", reverse=True):
                     summary_raw = item.get("summary")
                     if summary_raw:
                         summary = decode_band_summary(summary_raw)
@@ -238,6 +236,7 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             result["sleep_rhr"] = slp.get("rhr")
                             if result["sleep_rhr"]:
                                 result["resting_hr"] = result["sleep_rhr"]
+                            break
 
                 if band_items:
                     try:
@@ -291,50 +290,57 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
 
             if spo2_events:
-                for event in spo2_events:
+                # Select fresh values independently of the previous poll.
+                fresh_spo2 = None
+                fresh_breathing = None
+                fresh_odi = None
+                for event in sorted(spo2_events, key=lambda event: event.get("timestamp") or 0, reverse=True):
                     sub_type = event.get("subType")
 
                     # Check ODI breathing score
                     if sub_type == "odi":
-                        if result["breathing_score"] is None and "score" in event:
+                        if fresh_breathing is None and "score" in event:
                             try:
                                 score_val = int(event["score"])
                                 if score_val > 0:
-                                    result["breathing_score"] = score_val
+                                    fresh_breathing = score_val
                             except (ValueError, TypeError):
                                 pass
-                        if result["odi"] is None and "odi" in event:
+                        if fresh_odi is None and "odi" in event:
                             try:
-                                result["odi"] = float(event["odi"])
+                                fresh_odi = float(event["odi"])
                             except (ValueError, TypeError):
                                 pass
 
                     # Extract SpO2 (check extra JSON and root event)
-                    if result["spo2"] is None:
+                    if fresh_spo2 is None:
                         extra_raw = event.get("extra")
                         if extra_raw:
                             try:
                                 ex = json.loads(extra_raw) if isinstance(extra_raw, str) else extra_raw
                                 dec = ex.get("spo2_decrease")
                                 if dec is not None and isinstance(dec, (int, float)) and 50 <= int(dec) <= 100:
-                                    result["spo2"] = int(dec)
-                                if result["spo2"] is None and "spo2" in ex:
+                                    fresh_spo2 = int(dec)
+                                if fresh_spo2 is None and "spo2" in ex:
                                     arr = ex["spo2"]
                                     if isinstance(arr, list) and arr:
                                         last = arr[-1]
                                         val = last.get("value") if isinstance(last, dict) else last
                                         if val is not None and 50 <= int(val) <= 100:
-                                            result["spo2"] = int(val)
+                                            fresh_spo2 = int(val)
                             except Exception:
                                 pass
-                        if result["spo2"] is None:
+                        if fresh_spo2 is None:
                             val = event.get("spo2") or event.get("spo2_decrease")
                             if val is not None:
                                 try:
                                     if 50 <= int(val) <= 100:
-                                        result["spo2"] = int(val)
+                                        fresh_spo2 = int(val)
                                 except (ValueError, TypeError):
                                     pass
+                for key, value in (("spo2", fresh_spo2), ("breathing_score", fresh_breathing), ("odi", fresh_odi)):
+                    if value is not None:
+                        result[key] = value
         except ZeppAuthError:
             raise
         except Exception as err:
@@ -346,10 +352,10 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 session, self.host, self.apptoken, self.userid, "readiness", limit=10
             )
             if readiness_events:
-                for rev in readiness_events:
+                for rev in sorted(readiness_events, key=lambda event: (event.get("timestamp") or 0, event.get("timestampUpdate") or 0), reverse=True):
                     if rev.get("subType") == "watch_score":
                         # AHI Breathing Score (0-100)
-                        if result["breathing_score"] is None and rev.get("ahiScore") is not None:
+                        if rev.get("ahiScore") is not None:
                             try:
                                 ahi = int(rev["ahiScore"])
                                 if ahi >= 0:
@@ -357,7 +363,7 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             except (ValueError, TypeError):
                                 pass
                         # Readiness Score (0-100)
-                        if result["readiness_score"] is None and rev.get("rdnsScore") is not None:
+                        if rev.get("rdnsScore") is not None:
                             try:
                                 result["readiness_score"] = int(rev["rdnsScore"])
                             except (ValueError, TypeError):
