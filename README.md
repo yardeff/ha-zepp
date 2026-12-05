@@ -1,6 +1,8 @@
 # Zepp (Amazfit) for Home Assistant
 
-[English](README.md) | [Русский](README.ru.md)
+> [!WARNING]
+> **Maintenance Notice**  
+> I currently don't have enough time to actively work on this project. However, I will be happy to receive any Pull Requests — feel free to submit them, and I will review and merge them. Hopefully, I'll find time to get back to this project in the future.
 
 Follow news and updates in Telegram: [@yardev_code](https://t.me/yardev_code)
 
