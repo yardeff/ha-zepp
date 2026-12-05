@@ -1,0 +1,17 @@
+name: Sleep history regression
+on:
+  push:
+    branches: [feat/extended-sleep-history]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  sleep-history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: pip install 'homeassistant==2026.12.0' pytest pytest-asyncio
+      - run: python -m pytest -v tests/test_sleep_history.py
