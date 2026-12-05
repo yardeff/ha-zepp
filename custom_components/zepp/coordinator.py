@@ -223,10 +223,12 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         summary = decode_band_summary(summary_raw)
                         if summary and "slp" in summary:
                             slp = summary["slp"]
+                            if not isinstance(slp, dict):
+                                continue
+                            dp, lt, dt = (slp.get(key) for key in ("dp", "lt", "dt"))
+                            if not all(isinstance(v, (int, float)) and v >= 0 for v in (dp, lt, dt)) or dp + lt + dt <= 0:
+                                continue
                             result["sleep_score"] = slp.get("ss")
-                            dp = slp.get("dp", 0)
-                            lt = slp.get("lt", 0)
-                            dt = slp.get("dt", 0)
                             result["deep_sleep"] = dp
                             result["light_sleep"] = lt
                             result["rem_sleep"] = dt
@@ -318,9 +320,6 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         if extra_raw:
                             try:
                                 ex = json.loads(extra_raw) if isinstance(extra_raw, str) else extra_raw
-                                dec = ex.get("spo2_decrease")
-                                if dec is not None and isinstance(dec, (int, float)) and 50 <= int(dec) <= 100:
-                                    fresh_spo2 = int(dec)
                                 if fresh_spo2 is None and "spo2" in ex:
                                     arr = ex["spo2"]
                                     if isinstance(arr, list) and arr:
@@ -331,7 +330,7 @@ class ZeppCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             except Exception:
                                 pass
                         if fresh_spo2 is None:
-                            val = event.get("spo2") or event.get("spo2_decrease")
+                            val = event.get("spo2")
                             if val is not None:
                                 try:
                                     if 50 <= int(val) <= 100:
