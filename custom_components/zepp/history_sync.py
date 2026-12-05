@@ -195,6 +195,9 @@ async def async_sync_historical_data(
     sleep_score_stats: list[StatisticData] = []
     deep_sleep_stats: list[StatisticData] = []
     sleep_rhr_stats: list[StatisticData] = []
+    sleep_extra_stats: dict[str, list[StatisticData]] = {
+        key: [] for key in ("light_sleep", "rem_sleep", "awake_time", "wake_count", "sleep_duration")
+    }
     heart_rate_stats: list[StatisticData] = []
     stress_stats: list[StatisticData] = []
     pai_stats: list[StatisticData] = []
@@ -313,6 +316,20 @@ async def async_sync_historical_data(
                 StatisticData(start=dt, mean=rhr, min=rhr, max=rhr, state=rhr)
             )
 
+        for field, suffix in (("lt", "light_sleep"), ("dt", "rem_sleep"),
+                              ("wk", "awake_time"), ("wc", "wake_count")):
+            value = slp.get(field)
+            if isinstance(value, (int, float)) and value >= 0:
+                sleep_extra_stats[suffix].append(
+                    StatisticData(start=dt, mean=float(value), min=float(value), max=float(value), state=float(value))
+                )
+        phases = [slp.get(key) for key in ("dp", "lt", "dt")]
+        if all(isinstance(value, (int, float)) and value >= 0 for value in phases):
+            duration = float(sum(phases))
+            sleep_extra_stats["sleep_duration"].append(
+                StatisticData(start=dt, mean=duration, min=duration, max=duration, state=duration)
+            )
+
         # 3. Heart Rate: aggregate raw minute samples into hourly min/max/mean buckets (HA recorder requirement)
         if d_str in raw_hr_by_day:
             raw_hr = raw_hr_by_day[d_str]
@@ -407,6 +424,8 @@ async def async_sync_historical_data(
         (heart_rate_eid, "bpm", True, False, heart_rate_stats),
         (stress_eid, "score", True, False, stress_stats),
         (pai_eid, "PAI", True, False, pai_stats),
+        *((get_entity_id(suffix), None if suffix == "wake_count" else "min", True, False, rows)
+          for suffix, rows in sleep_extra_stats.items()),
     ]
 
     for stat_id, unit, has_mean, has_sum, stats_list in stat_definitions:
@@ -420,7 +439,7 @@ async def async_sync_historical_data(
             source=RECORDER_DOMAIN,
             statistic_id=stat_id,
             unit_of_measurement=unit,
-            unit_class=None,
+            unit_class={"min": "duration", "ms": "duration", "m": "distance", "kcal": "energy", None: "unitless"}.get(unit),
         )
         try:
             async_import_statistics(hass, meta, stats_list)
