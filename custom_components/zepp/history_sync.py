@@ -5,6 +5,7 @@ import asyncio
 import base64
 import datetime
 import logging
+import math
 from typing import Any
 
 from homeassistant.components.recorder.models import StatisticData, StatisticMetaData
@@ -316,19 +317,11 @@ async def async_sync_historical_data(
                 StatisticData(start=dt, mean=rhr, min=rhr, max=rhr, state=rhr)
             )
 
-        for field, suffix in (("lt", "light_sleep"), ("dt", "rem_sleep"),
-                              ("wk", "awake_time"), ("wc", "wake_count")):
-            value = slp.get(field)
-            if isinstance(value, (int, float)) and value >= 0:
+        if dt.date() < now_user.date():
+            for suffix, value in _extra_sleep_values(slp).items():
                 sleep_extra_stats[suffix].append(
-                    StatisticData(start=dt, mean=float(value), min=float(value), max=float(value), state=float(value))
+                    StatisticData(start=dt, mean=value, min=value, max=value, state=value)
                 )
-        phases = [slp.get(key) for key in ("dp", "lt", "dt")]
-        if all(isinstance(value, (int, float)) and value >= 0 for value in phases):
-            duration = float(sum(phases))
-            sleep_extra_stats["sleep_duration"].append(
-                StatisticData(start=dt, mean=duration, min=duration, max=duration, state=duration)
-            )
 
         # 3. Heart Rate: aggregate raw minute samples into hourly min/max/mean buckets (HA recorder requirement)
         if d_str in raw_hr_by_day:
@@ -428,6 +421,7 @@ async def async_sync_historical_data(
           for suffix, rows in sleep_extra_stats.items()),
     ]
 
+    extra_sleep_ids = {get_entity_id(suffix) for suffix in sleep_extra_stats}
     for stat_id, unit, has_mean, has_sum, stats_list in stat_definitions:
         if not stats_list:
             continue
@@ -439,7 +433,8 @@ async def async_sync_historical_data(
             source=RECORDER_DOMAIN,
             statistic_id=stat_id,
             unit_of_measurement=unit,
-            unit_class={"min": "duration", "ms": "duration", "m": "distance", "kcal": "energy", None: "unitless"}.get(unit),
+            unit_class=({"min": "duration", None: "unitless"}.get(unit)
+                        if stat_id in extra_sleep_ids else None),
         )
         try:
             async_import_statistics(hass, meta, stats_list)
@@ -464,3 +459,21 @@ async def async_sync_historical_data(
     }
     async_dispatcher_send(hass, f"{DOMAIN}_history_sync_update")
     return len(raw_days)
+
+
+def _extra_sleep_values(sleep):
+    """Extract reported sleep measurements without substituting missing values."""
+    if not isinstance(sleep, dict):
+        return {}
+    def valid(value):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    values = {
+        suffix: float(sleep[field])
+        for field, suffix in (("lt", "light_sleep"), ("dt", "rem_sleep"),
+                              ("wk", "awake_time"), ("wc", "wake_count"))
+        if valid(sleep.get(field))
+    }
+    phases = [sleep.get(key) for key in ("dp", "lt", "dt")]
+    if all(valid(value) for value in phases):
+        values["sleep_duration"] = float(sum(phases))
+    return values
